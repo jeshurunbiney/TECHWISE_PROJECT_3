@@ -1,6 +1,6 @@
 // client/src/components/AuthPage.jsx
 import React, { useState, useEffect, useContext } from 'react';
-import { RouterContext, Link } from '../router'; // adjust if RouterContext is in another file
+
 import API from '../api';
 
 export default function AuthPage({ type, setUserData, showCustomModal }) {
