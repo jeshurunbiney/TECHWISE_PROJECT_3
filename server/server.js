@@ -14,7 +14,8 @@ import bcrypt from 'bcryptjs';
 import fetch from 'node-fetch';
 import helmet from 'helmet';
 import dotenv from 'dotenv';
-
+import { searchVideosTool} from './tools/toolSchemas.js';
+import {searchVideos} from './tools/videoTools.js';
 // Load environment variables from .env file
 dotenv.config();
 
@@ -238,15 +239,17 @@ app.post('/api/fitness/generate-fitness-plan', authenticateToken, async (req, re
   try {
     const chatHistory = [];
     chatHistory.push({ role: "user", parts: [{ text: prompt }] });
-    const payload = { contents: chatHistory };
+    const payload = { contents: chatHistory, tools: [{ functionDeclarations: [searchVideosTool] }] };
+
     const apiKey = GEMINI_API_KEY;
     const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+    
     let response = null;
     let result = null;
     let retryCount = 0;
     const maxRetries = 5;
     const initialDelay = 1000;
-    while (retryCount < maxRetries) {
+    while (true) {
       try {
         response = await fetch(apiUrl, {
           method: 'POST',
@@ -264,18 +267,50 @@ app.post('/api/fitness/generate-fitness-plan', authenticateToken, async (req, re
           throw new Error(`API call failed with status: ${response.status}`);
         }
         result = await response.json();
-        break;
+        const candidates = result.candidates;
+        if (candidates && candidates.length > 0 && candidates[0].content && candidates[0].content.parts && candidates[0].content.parts.length > 0) {
+          const firstPart = candidates[0].content.parts[0];
+
+          if (firstPart.functionCall){
+
+            const toolCall = firstPart.functionCall;
+            const functionName = toolCall.name;
+            const functionArgs = toolCall.args;
+
+            console.log(`AI called tool: ${functionName} with args: ${JSON.stringify(functionArgs)}`);
+          
+            let toolOutput;
+
+            if (functionName === 'search_videos') {
+              toolOutput = await searchVideos(functionArgs);
+            // } else if (functionName === 'check_video_exists') {
+            //   toolOutput = await checkVideoExists(functionArgs);
+            } else{
+              throw new Error(`Unsupported tool call: ${functionName}`);
+            }
+            console.log(`Tool output: ${JSON.stringify(toolOutput, null, 2)}`);
+            
+            chatHistory.push({role: "model", parts:[{functionCall: toolCall}]});
+            chatHistory.push({role: "function", parts:[{functionResponse: {name: functionName, response: toolOutput}}]});
+
+            payload.contents = chatHistory;
+
+            continue;
+          }
+         
+        }
+        if (!result || !result.candidates || result.candidates.length === 0 || !result.candidates[0].content || !result.candidates[0].content.parts || result.candidates[0].content.parts.length === 0) {
+        throw new Error('Unexpected API response structure.');
+    }
+        const generatedText = result.candidates[0].content.parts[0].text;
+        res.status(200).json({ plan: generatedText });
+        return;
       } catch (error) {
         console.error('API fetch error:', error);
         res.status(500).json({ message: 'Failed to communicate with Gemini API.' });
         return;
       }
     }
-    if (!result || !result.candidates || result.candidates.length === 0 || !result.candidates[0].content || !result.candidates[0].content.parts || result.candidates[0].content.parts.length === 0) {
-        throw new Error('Unexpected API response structure.');
-    }
-    const generatedPlan = result.candidates[0].content.parts[0].text;
-    res.status(200).json({ plan: generatedPlan });
   } catch (error) {
     console.error('Gemini API call error:', error);
     res.status(500).json({ message: 'Failed to generate fitness plan.' });
